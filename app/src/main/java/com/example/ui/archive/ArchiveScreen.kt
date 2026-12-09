@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Timer
@@ -35,14 +37,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,11 +82,32 @@ fun ArchiveScreen(
     onBack: () -> Unit,
     onOpenCapture: (Long) -> Unit
 ) {
-    val captures by viewModel.captures.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(state.statusMessage) {
+        val msg = state.statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatus()
+        }
+    }
+
+    val localCaptures = state.localCaptures
+    val localSyncKeys = remember(localCaptures) {
+        localCaptures.map { "race_${it.capture.createdAtMillis}_${it.capture.id}" }.toSet()
+    }
+    val cloudOnlyRaces = remember(state.cloudState, localSyncKeys) {
+        when (val cs = state.cloudState) {
+            is CloudRacesUiState.Success -> cs.races.filterNot { it.id in localSyncKeys }
+            else -> emptyList()
+        }
+    }
 
     Scaffold(
         containerColor = CarbonBlack,
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = TrackSlate),
@@ -100,8 +127,9 @@ fun ArchiveScreen(
                 title = {
                     Column {
                         Text("Saved Photo Finishes", style = MaterialTheme.typography.titleLarge)
+                        val cloudTotal = (state.cloudState as? CloudRacesUiState.Success)?.races?.size ?: 0
                         Text(
-                            text = "${captures.size} recorded strips",
+                            text = "${localCaptures.size} on device • $cloudTotal cloud synced",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -110,7 +138,7 @@ fun ArchiveScreen(
             )
         }
     ) { innerPadding ->
-        if (captures.isEmpty()) {
+        if (localCaptures.isEmpty() && cloudOnlyRaces.isEmpty() && state.cloudState !is CloudRacesUiState.Error) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -132,7 +160,7 @@ fun ArchiveScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Record a slit-scan race strip from the Capture Studio to inspect splits, tag lanes, and export verification photos.",
+                    text = "Record a slit-scan race strip from the Capture Studio to inspect splits, tag lanes, and sync results to your cloud ledger.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -157,8 +185,36 @@ fun ArchiveScreen(
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(captures, key = { it.capture.id }) { race ->
+                if (state.cloudState is CloudRacesUiState.Error) {
+                    val err = (state.cloudState as CloudRacesUiState.Error).message
+                    item {
+                        Surface(
+                            color = FinishCrimson.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.CloudOff, contentDescription = null, tint = FinishCrimson)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Cloud Sync: $err",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                items(localCaptures, key = { "local_${it.capture.id}" }) { race ->
                     val cap = race.capture
+                    val synced = (state.cloudState as? CloudRacesUiState.Success)
+                        ?.races
+                        ?.any { it.id == "race_${cap.createdAtMillis}_${cap.id}" } == true
+
                     val thumbBitmap by produceState<Bitmap?>(initialValue = null, cap.imageFilePath) {
                         value = withContext(Dispatchers.IO) {
                             val file = File(cap.imageFilePath)
@@ -203,6 +259,16 @@ fun ArchiveScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+
+                                if (synced) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudDone,
+                                        contentDescription = "Synced to cloud",
+                                        tint = TelemetryCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                 }
 
                                 IconButton(
@@ -263,6 +329,78 @@ fun ArchiveScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = ElectricVolt
                                 )
+                            }
+                        }
+                    }
+                }
+
+                if (cloudOnlyRaces.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "CLOUD LEDGER (OTHER DEVICES)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TelemetryCyan,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+
+                    items(cloudOnlyRaces, key = { "cloud_${it.id}" }) { cloudRace ->
+                        val dateStr = SimpleDateFormat("MMM d, HH:mm", Locale.US)
+                            .format(Date(cloudRace.recordedAtMillis))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = TrackSurface),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cloudRace.eventName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%s • %.1f FPS • %d athletes",
+                                            dateStr,
+                                            cloudRace.actualFps,
+                                            cloudRace.athleteCount ?: 0
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = cloudRace.winningTimeMs?.let { "WIN ${formatRaceTime(it)}" }
+                                            ?: "SPAN ${formatRaceTime(cloudRace.totalDurationMs)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ElectricVolt
+                                    )
+                                    Text(
+                                        text = "CLOUD",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TelemetryCyan
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.deleteCloudRace(cloudRace.id) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = stringResource(R.string.cd_delete_capture),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }

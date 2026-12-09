@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -110,7 +111,8 @@ fun CaptureScreen(
     viewModel: CaptureViewModel,
     onOpenReview: (Long) -> Unit,
     onOpenArchive: () -> Unit,
-    onOpenSync: () -> Unit
+    onOpenSync: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -259,6 +261,21 @@ fun CaptureScreen(
                             imageVector = Icons.Default.History,
                             contentDescription = stringResource(R.string.cd_saved_races),
                             tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onSignOut,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TrackSurface)
+                            .testTag("sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = "Sign out",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

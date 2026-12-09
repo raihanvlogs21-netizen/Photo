@@ -33,6 +33,10 @@ interface RaceCaptureDao {
     @Query("SELECT * FROM race_captures WHERE id = :captureId")
     suspend fun getCaptureWithMarkers(captureId: Long): RaceCaptureWithMarkers?
 
+    @Transaction
+    @Query("SELECT * FROM race_captures WHERE id = (SELECT captureId FROM athlete_markers WHERE id = :markerId LIMIT 1)")
+    suspend fun getCaptureWithMarkersByMarkerId(markerId: Long): RaceCaptureWithMarkers?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCapture(capture: RaceCaptureEntity): Long
 

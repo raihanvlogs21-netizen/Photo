@@ -1,0 +1,190 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidCloudRace(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.localCaptureId is int &&
+             data.localCaptureId >= 0 &&
+             data.eventName is string &&
+             data.eventName.size() >= 1 &&
+             data.eventName.size() <= 100 &&
+             data.recordedAtMillis is int &&
+             data.recordedAtMillis > 0 &&
+             data.targetFps is int &&
+             data.targetFps >= 15 &&
+             data.targetFps <= 480 &&
+             data.actualFps is number &&
+             data.actualFps >= 1.0 &&
+             data.actualFps <= 480.0 &&
+             data.triggerMode is string &&
+             data.triggerMode.size() >= 1 &&
+             data.triggerMode.size() <= 32 &&
+             data.totalDurationMs is number &&
+             data.totalDurationMs >= 0.0 &&
+             data.columnCount is int &&
+             data.columnCount >= 0 &&
+             data.columnCount <= 20000 &&
+             (!('windSpeed' in data) || (data.windSpeed is string && data.windSpeed.size() <= 32)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('winningTimeMs' in data) || (data.winningTimeMs is number && data.winningTimeMs >= 0.0)) &&
+             (!('athleteCount' in data) || (data.athleteCount is int && data.athleteCount >= 0 && data.athleteCount <= 64)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidCloudAthleteMarker(data, userId, raceId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.raceId is string &&
+             data.raceId == raceId &&
+             data.laneNumber is int &&
+             data.laneNumber >= 1 &&
+             data.laneNumber <= 16 &&
+             data.athleteName is string &&
+             data.athleteName.size() >= 1 &&
+             data.athleteName.size() <= 80 &&
+             data.timeOffsetMs is number &&
+             data.timeOffsetMs >= 0.0 &&
+             data.columnIndex is int &&
+             data.columnIndex >= 0 &&
+             data.columnIndex <= 20000 &&
+             data.colorArgb is int &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 200)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /races/{raceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(raceId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(raceId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'localCaptureId', 'eventName', 'recordedAtMillis',
+                           'targetFps', 'actualFps', 'triggerMode', 'totalDurationMs',
+                           'columnCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'localCaptureId', 'eventName', 'recordedAtMillis',
+                           'targetFps', 'actualFps', 'triggerMode', 'totalDurationMs',
+                           'columnCount', 'windSpeed', 'notes', 'winningTimeMs',
+                           'athleteCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudRace(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(raceId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().localCaptureId == existing().localCaptureId &&
+                         incoming().recordedAtMillis == existing().recordedAtMillis &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidCloudRace(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'eventName', 'windSpeed', 'notes', 'winningTimeMs',
+                           'athleteCount', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(raceId);
+
+        match /markers/{markerId} {
+          allow list: if isOwner(userId);
+          allow get: if isOwner(userId) && isValidId(raceId) && isValidId(markerId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(raceId) &&
+                           isValidId(markerId) &&
+                           incoming().keys().hasAll([
+                             'userId', 'raceId', 'laneNumber', 'athleteName',
+                             'timeOffsetMs', 'columnIndex', 'colorArgb',
+                             'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'raceId', 'laneNumber', 'athleteName',
+                             'timeOffsetMs', 'columnIndex', 'colorArgb', 'notes',
+                             'createdAt', 'updatedAt'
+                           ]) &&
+                           isValidCloudAthleteMarker(incoming(), userId, raceId) &&
+                           exists(/databases/$(database)/documents/users/$(userId)/races/$(raceId));
+
+          allow update: if isOwner(userId) &&
+                           isValidId(raceId) &&
+                           isValidId(markerId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().raceId == existing().raceId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidCloudAthleteMarker(incoming(), userId, raceId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'laneNumber', 'athleteName', 'timeOffsetMs',
+                             'columnIndex', 'colorArgb', 'notes', 'updatedAt'
+                           ]);
+
+          allow delete: if isOwner(userId) && isValidId(raceId) && isValidId(markerId);
+        }
+      }
+    }
+  }
+}

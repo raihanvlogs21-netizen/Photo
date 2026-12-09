@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated SplitLine athlete or timing official profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "Display name shown in the timing studio." },
+        "email": { "type": "string", "description": "Google account email address (private to owner)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "CloudRace": {
+      "title": "CloudRace",
+      "description": "Cloud-synced photo-finish race timing session and metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "localCaptureId": { "type": "integer", "description": "Originating Room capture ID on recording device." },
+        "eventName": { "type": "string", "description": "Name of the track event or heat." },
+        "recordedAtMillis": { "type": "integer", "description": "Epoch milliseconds when the race was captured." },
+        "targetFps": { "type": "integer", "description": "Requested capture frame rate (60, 120, or 240)." },
+        "actualFps": { "type": "number", "description": "Measured camera sensor frame rate." },
+        "triggerMode": { "type": "string", "description": "Trigger mode used (MANUAL, DELAY, AUDIO GUN, SYNC)." },
+        "totalDurationMs": { "type": "number", "description": "Total duration of the slit-scan capture in milliseconds." },
+        "columnCount": { "type": "integer", "description": "Number of time-indexed columns captured." },
+        "windSpeed": { "type": "string", "description": "Wind gauge reading such as +1.2 m/s." },
+        "notes": { "type": "string", "description": "Meet or track notes." },
+        "winningTimeMs": { "type": "number", "description": "Fastest tagged athlete finish time in milliseconds." },
+        "athleteCount": { "type": "integer", "description": "Number of tagged athlete finish markers." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "localCaptureId",
+        "eventName",
+        "recordedAtMillis",
+        "targetFps",
+        "actualFps",
+        "triggerMode",
+        "totalDurationMs",
+        "columnCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudAthleteMarker": {
+      "title": "CloudAthleteMarker",
+      "description": "Individual athlete lane marker and split time within a race.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "raceId": { "type": "string", "description": "Parent CloudRace document ID." },
+        "laneNumber": { "type": "integer", "description": "Assigned track lane (1-8)." },
+        "athleteName": { "type": "string", "description": "Runner name or bib." },
+        "timeOffsetMs": { "type": "number", "description": "Official finish timestamp in milliseconds." },
+        "columnIndex": { "type": "integer", "description": "Slit-scan column index." },
+        "colorArgb": { "type": "integer", "description": "Packed ARGB color value." },
+        "notes": { "type": "string", "description": "Optional split or torso note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "raceId",
+        "laneNumber",
+        "athleteName",
+        "timeOffsetMs",
+        "columnIndex",
+        "colorArgb",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents keyed by Firebase UID."
+    },
+    "/users/{userId}/races/{raceId}": {
+      "schema": { "$ref": "#/entities/CloudRace" },
+      "description": "User-owned cloud-synced photo-finish race records."
+    },
+    "/users/{userId}/races/{raceId}/markers/{markerId}": {
+      "schema": { "$ref": "#/entities/CloudAthleteMarker" },
+      "description": "User-owned athlete lane markers and finish splits for a race."
+    }
+  }
+}
