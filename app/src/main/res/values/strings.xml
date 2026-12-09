@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">SplitLine</string>
+    <string name="cd_camera_preview">Live finish-line camera viewfinder with vertical slit guide</string>
+    <string name="cd_slit_strip">Photo finish slit-scan time strip</string>
+    <string name="cd_sync_hub">Open multi-device sync hub</string>
+    <string name="cd_saved_races">Open saved photo finishes</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_tag_athlete">Tag athlete at current time cursor</string>
+    <string name="cd_export_strip">Export photo finish image with overlays</string>
+    <string name="cd_share_strip">Share photo finish verification image</string>
+    <string name="cd_delete_capture">Delete capture</string>
+    <string name="cd_step_prev_frame">Step back one frame</string>
+    <string name="cd_step_next_frame">Step forward one frame</string>
+    <string name="cd_zoom_reset">Reset zoom and pan</string>
+    <string name="permission_camera_rationale">Camera access is required to capture high-speed slit-scan frames at the finish line.</string>
+    <string name="permission_audio_rationale">Microphone access enables automatic starting-gun, clap, or whistle detection.</string>
+    <string name="permission_sync_rationale">Nearby Wi-Fi and Bluetooth permissions allow two phones to synchronize start and finish clocks.</string>
+</resources>

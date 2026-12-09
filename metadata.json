@@ -1,0 +1,6 @@
+{
+  "name": "SplitLine",
+  "description": "High-speed slit-scan photo finish timing camera with interactive hairline scrubber, multi-athlete lane tagging, audio gun start trigger, multi-device Wi-Fi/Bluetooth sync, and verification strip export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
