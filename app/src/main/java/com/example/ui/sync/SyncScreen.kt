@@ -27,13 +27,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,12 +46,20 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -68,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.StarterSoundType
 import com.example.data.model.SyncRole
 import com.example.data.model.SyncTransport
 import com.example.ui.theme.AmberTrigger
@@ -530,7 +544,7 @@ fun SyncScreen(
                     }
                 }
 
-                // Remote Start Trigger Pad
+                // Start-Line Speaker & Remote Trigger Pad
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = TrackSurface),
@@ -542,11 +556,148 @@ fun SyncScreen(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Start-Line Remote Trigger", style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.starterSpeakerEnabled) {
+                                            Icons.AutoMirrored.Filled.VolumeUp
+                                        } else {
+                                            Icons.AutoMirrored.Filled.VolumeOff
+                                        },
+                                        contentDescription = null,
+                                        tint = if (state.starterSpeakerEnabled) ElectricVolt else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = "Start-Line Starter Speaker",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = if (state.starterSpeakerEnabled) {
+                                                "Plays loud starter gun over speaker & Bluetooth"
+                                            } else {
+                                                "Speaker muted (silent trigger only)"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = state.starterSpeakerEnabled,
+                                    onCheckedChange = { viewModel.toggleStarterSpeaker() },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = CarbonBlack,
+                                        checkedTrackColor = ElectricVolt
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("starter_speaker_switch")
+                                )
+                            }
 
+                            // Sound profile chips
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StarterSoundType.entries.forEach { sound ->
+                                    val selected = state.starterSoundType == sound
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.selectStarterSound(sound) },
+                                        enabled = state.starterSpeakerEnabled,
+                                        label = {
+                                            Text(
+                                                text = sound.shortLabel,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = TelemetryCyan.copy(alpha = 0.22f),
+                                            selectedLabelColor = TelemetryCyan
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("starter_sound_${sound.name.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            // Speaker volume + Test Sound button
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Speaker Level ${(state.starterSpeakerVolume * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Slider(
+                                        value = state.starterSpeakerVolume,
+                                        onValueChange = { viewModel.setStarterSpeakerVolume(it) },
+                                        valueRange = 0.1f..1.0f,
+                                        enabled = state.starterSpeakerEnabled,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = ElectricVolt,
+                                            activeTrackColor = ElectricVolt
+                                        ),
+                                        modifier = Modifier.testTag("starter_speaker_volume_slider")
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { viewModel.testStarterSpeaker() },
+                                    enabled = state.starterSpeakerEnabled,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("test_starter_speaker_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Campaign,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Test")
+                                }
+                            }
+
+                            // Cadence live indicator banner
+                            state.cadencePhase?.let { phase ->
+                                Surface(
+                                    color = if (phase.startsWith("BANG")) {
+                                        FinishCrimson.copy(alpha = 0.24f)
+                                    } else {
+                                        AmberTrigger.copy(alpha = 0.20f)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = phase,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (phase.startsWith("BANG")) FinishCrimson else AmberTrigger,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+
+                            // Fire Starter Gun Now
                             Button(
                                 onClick = { viewModel.sendManualStartTrigger() },
-                                enabled = conn.connectedPeerName != null,
+                                enabled = state.starterSpeakerEnabled || conn.connectedPeerName != null,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = FinishCrimson,
                                     contentColor = Color.White
@@ -559,19 +710,69 @@ fun SyncScreen(
                             ) {
                                 Icon(Icons.Default.Bolt, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = if (state.starterSpeakerEnabled) {
+                                            "FIRE STARTER GUN"
+                                        } else {
+                                            "FIRE START TRIGGER"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = when {
+                                            conn.connectedPeerName != null && state.starterSpeakerEnabled ->
+                                                "Loudspeaker + Sync to ${conn.connectedPeerName}"
+                                            conn.connectedPeerName != null ->
+                                                "Sync to ${conn.connectedPeerName}"
+                                            else ->
+                                                "Loudspeaker solo mode (no Finish phone paired)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+
+                            // Automated Marks -> Set -> Fire Cadence
+                            OutlinedButton(
+                                onClick = { viewModel.startMarksSetFireSequence() },
+                                enabled = state.starterSpeakerEnabled || conn.connectedPeerName != null,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("marks_set_fire_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isCadenceRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = if (state.isCadenceRunning) FinishCrimson else ElectricVolt
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "FIRE START TRIGGER",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    text = if (state.isCadenceRunning) {
+                                        "CANCEL START CADENCE"
+                                    } else {
+                                        "AUTO CADENCE: MARKS • SET • FIRE"
+                                    },
+                                    color = if (state.isCadenceRunning) FinishCrimson else ElectricVolt,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                 )
                             }
 
-                            // Optional Audio Gun Relay on Start Phone
+                            HorizontalDivider(color = CarbonBlack)
+
+                            // Optional Audio Gun Relay on Start Phone (external physical gun)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.GraphicEq,
                                         contentDescription = null,
@@ -580,7 +781,7 @@ fun SyncScreen(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (state.audioMeter.isArmed) "Start Gun Mic Armed" else "Relay Starting Gun Audio",
+                                        text = if (state.audioMeter.isArmed) "Start Gun Mic Armed" else "Relay External Gun Audio",
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                 }
@@ -592,11 +793,14 @@ fun SyncScreen(
                                             viewModel.toggleStartLineAudioGun(true)
                                         }
                                     },
-                                    enabled = conn.connectedPeerName != null || !hasAudioPerm
+                                    enabled = conn.connectedPeerName != null || !hasAudioPerm,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("arm_start_line_mic_button")
                                 ) {
                                     Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (state.audioMeter.isArmed) "Disarm" else "Arm Gun")
+                                    Text(if (state.audioMeter.isArmed) "Disarm" else "Arm Mic")
                                 }
                             }
 

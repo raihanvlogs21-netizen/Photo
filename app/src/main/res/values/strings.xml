@@ -12,6 +12,7 @@
     <string name="cd_step_prev_frame">Step back one frame</string>
     <string name="cd_step_next_frame">Step forward one frame</string>
     <string name="cd_zoom_reset">Reset zoom and pan</string>
+    <string name="cd_crossing_photo">Auto-captured photo of object touching center finish line</string>
     <string name="permission_camera_rationale">Camera access is required to capture high-speed slit-scan frames at the finish line.</string>
     <string name="permission_audio_rationale">Microphone access enables automatic starting-gun, clap, or whistle detection.</string>
     <string name="permission_sync_rationale">Nearby Wi-Fi and Bluetooth permissions allow two phones to synchronize start and finish clocks.</string>

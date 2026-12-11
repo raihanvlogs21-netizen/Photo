@@ -8,7 +8,11 @@ import com.example.data.local.RaceCaptureDao
 import com.example.data.local.RaceCaptureEntity
 import com.example.data.local.RaceCaptureWithMarkers
 import com.example.data.model.CaptureTimingMetadata
+import com.example.data.model.CrossingPhotoRecord
 import com.example.data.remote.CloudRace
+import com.example.export.CrossingPhotoExporter
+import com.example.ui.theme.LaneColors
+import androidx.compose.ui.graphics.toArgb
 import com.example.data.remote.CloudSyncRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +46,31 @@ class CaptureRepository(
     suspend fun getCapture(captureId: Long): RaceCaptureWithMarkers? =
         dao.getCaptureWithMarkers(captureId)
 
+    suspend fun saveCrossingPhoto(
+        rawFrame: Bitmap,
+        crossingIndex: Int,
+        elapsedMs: Double,
+        wallClockMillis: Long,
+        columnIndex: Int,
+        eventName: String,
+        fps: Double
+    ): CrossingPhotoRecord {
+        return CrossingPhotoExporter.saveStampedCrossingPhoto(
+            context = context,
+            rawFrame = rawFrame,
+            crossingIndex = crossingIndex,
+            elapsedMs = elapsedMs,
+            wallClockMillis = wallClockMillis,
+            columnIndex = columnIndex,
+            eventName = eventName,
+            fps = fps
+        )
+    }
+
+    suspend fun copyCrossingToGallery(localFilePath: String) {
+        CrossingPhotoExporter.copyCrossingToGallery(context, localFilePath)
+    }
+
     suspend fun saveNewCapture(
         bitmap: Bitmap,
         eventName: String,
@@ -51,6 +80,7 @@ class CaptureRepository(
         countdownDelaySec: Int,
         columnTimesMs: List<Double>,
         slitWidthPx: Int,
+        crossingSnapshots: List<CrossingPhotoRecord> = emptyList(),
         windSpeed: String = "+0.0 m/s",
         notes: String = ""
     ): Long = withContext(Dispatchers.IO) {
@@ -62,7 +92,8 @@ class CaptureRepository(
         val metadataJson = json.encodeToString(
             CaptureTimingMetadata(
                 columnTimesMs = columnTimesMs,
-                slitWidthPx = slitWidthPx
+                slitWidthPx = slitWidthPx,
+                crossingSnapshots = crossingSnapshots
             )
         )
         val totalDurationMs = columnTimesMs.lastOrNull() ?: 0.0
@@ -84,7 +115,32 @@ class CaptureRepository(
         )
         val insertedId = dao.insertCapture(entity)
         val savedEntity = entity.copy(id = insertedId)
-        cloudSync.createCloudRace(savedEntity, winningTimeMs = null, athleteCount = 0)
+        val winTime = crossingSnapshots.minByOrNull { it.timeMs }?.timeMs
+        cloudSync.createCloudRace(
+            savedEntity,
+            winningTimeMs = winTime,
+            athleteCount = crossingSnapshots.size
+        )
+        crossingSnapshots.forEachIndexed { idx, snap ->
+            val lane = (idx % 8) + 1
+            val color = LaneColors[idx % LaneColors.size].toArgb().toLong() and 0xFFFFFFFFL
+            val marker = AthleteMarkerEntity(
+                captureId = insertedId,
+                laneNumber = lane,
+                athleteName = snap.label.ifBlank { "Auto #${snap.index}" },
+                timeOffsetMs = snap.timeMs,
+                columnIndex = snap.columnIndex.coerceIn(0, (columnTimesMs.size - 1).coerceAtLeast(0)),
+                colorArgb = color,
+                notes = "Auto line photo"
+            )
+            val markerId = dao.insertMarker(marker)
+            cloudSync.upsertCloudMarker(
+                localCapture = savedEntity,
+                marker = marker.copy(id = markerId),
+                winningTimeMs = winTime,
+                athleteCount = crossingSnapshots.size
+            )
+        }
         insertedId
     }
 

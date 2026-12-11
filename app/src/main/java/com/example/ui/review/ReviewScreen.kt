@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ZoomIn
@@ -95,8 +96,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.AthleteMarkerEntity
+import com.example.data.model.CrossingPhotoRecord
 import com.example.data.model.formatDeltaTime
 import com.example.data.model.formatRaceTime
+import com.example.export.CrossingPhotoExporter
+import com.example.ui.capture.CrossingPhotoPreviewDialog
 import com.example.ui.theme.CarbonBlack
 import com.example.ui.theme.ElectricVolt
 import com.example.ui.theme.FinishCrimson
@@ -120,6 +124,7 @@ fun ReviewScreen(
 
     var showTagDialog by remember { mutableStateOf(false) }
     var showEditRaceDialog by remember { mutableStateOf(false) }
+    var selectedCrossing by remember { mutableStateOf<CrossingPhotoRecord?>(null) }
 
     var zoomFactor by remember { mutableFloatStateOf(1f) }
     var panOffsetNorm by remember { mutableFloatStateOf(0f) } // normalized [0..1 - 1/zoom]
@@ -551,6 +556,25 @@ fun ReviewScreen(
                                         color = if (rank == 0) ElectricVolt else TelemetryCyan
                                     )
                                 }
+                                val linkedPhoto = remember(state.metadata.crossingSnapshots, marker.columnIndex, marker.timeOffsetMs) {
+                                    state.metadata.crossingSnapshots.firstOrNull {
+                                        it.columnIndex == marker.columnIndex ||
+                                            kotlin.math.abs(it.timeMs - marker.timeOffsetMs) < 5.0
+                                    }
+                                }
+                                if (linkedPhoto != null) {
+                                    IconButton(
+                                        onClick = { selectedCrossing = linkedPhoto },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhotoCamera,
+                                            contentDescription = stringResource(R.string.cd_crossing_photo),
+                                            tint = TelemetryCyan,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = { viewModel.deleteMarker(marker.id) },
                                     modifier = Modifier.minimumInteractiveComponentSize()
@@ -654,6 +678,26 @@ fun ReviewScreen(
             dismissButton = {
                 TextButton(onClick = { showEditRaceDialog = false }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    selectedCrossing?.let { crossing ->
+        CrossingPhotoPreviewDialog(
+            crossing = crossing,
+            onDismiss = { selectedCrossing = null },
+            onShare = {
+                val eventTitle = state.race?.capture?.eventName ?: "Photo Finish"
+                CrossingPhotoExporter.buildShareIntent(
+                    context = context,
+                    filePath = crossing.photoFilePath,
+                    title = "$eventTitle • ${crossing.label} (${formatRaceTime(crossing.timeMs)})"
+                )?.let { intent ->
+                    context.startActivity(
+                        android.content.Intent.createChooser(intent, "Share Crossing Photo")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
                 }
             }
         )

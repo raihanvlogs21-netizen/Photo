@@ -26,8 +26,11 @@ import android.util.Size
 import android.view.Surface
 import com.example.data.model.CameraCapabilityInfo
 import com.example.data.model.FpsTarget
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,8 +43,87 @@ data class LiveCaptureStats(
     val columnCount: Int = 0,
     val measuredFps: Double = 0.0,
     val activeFpsMode: FpsTarget = FpsTarget.FPS_60,
+    val isLineWatchArmed: Boolean = false,
+    val isLineCalibrating: Boolean = false,
+    val lineActivity: Float = 0f,
+    val isObjectOnLine: Boolean = false,
     val errorMessage: String? = null
 )
+
+data class CenterLineTriggerEvent(
+    val rawFrame: RawYuvSnapshot,
+    val elapsedMs: Double,
+    val wallClockMillis: Long,
+    val columnIndex: Int
+)
+
+class RawYuvSnapshot(
+    val width: Int,
+    val height: Int,
+    val yBytes: ByteArray,
+    val uBytes: ByteArray,
+    val vBytes: ByteArray,
+    val yRowStride: Int,
+    val yPixStride: Int,
+    val uvRowStride: Int,
+    val uvPixStride: Int,
+    val relRotation: Int
+) {
+    fun toBitmap(): Bitmap {
+        val step = if (maxOf(width, height) > 1280) 2 else 1
+        val sampledW = (width / step).coerceAtLeast(1)
+        val sampledH = (height / step).coerceAtLeast(1)
+        val dstW = if (relRotation == 90 || relRotation == 270) sampledH else sampledW
+        val dstH = if (relRotation == 90 || relRotation == 270) sampledW else sampledH
+        val pixels = IntArray(dstW * dstH)
+
+        for (sy in 0 until sampledH) {
+            val y = (sy * step).coerceAtMost(height - 1)
+            val uvRowBase = (y shr 1) * uvRowStride
+            val yRowBase = y * yRowStride
+            for (sx in 0 until sampledW) {
+                val x = (sx * step).coerceAtMost(width - 1)
+                val yOffset = yRowBase + x * yPixStride
+                val uvOffset = uvRowBase + (x shr 1) * uvPixStride
+
+                val yVal = if (yOffset < yBytes.size) yBytes[yOffset].toInt() and 0xFF else 0
+                val uVal = if (uvOffset < uBytes.size) (uBytes[uvOffset].toInt() and 0xFF) - 128 else 0
+                val vVal = if (uvOffset < vBytes.size) (vBytes[uvOffset].toInt() and 0xFF) - 128 else 0
+
+                val r = (yVal + ((1404 * vVal) shr 10)).coerceIn(0, 255)
+                val g = (yVal - ((346 * uVal + 715 * vVal) shr 10)).coerceIn(0, 255)
+                val b = (yVal + ((1774 * uVal) shr 10)).coerceIn(0, 255)
+                val argb = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+
+                val dstX: Int
+                val dstY: Int
+                when (relRotation) {
+                    90 -> {
+                        dstX = sampledH - 1 - sy
+                        dstY = sx
+                    }
+                    270 -> {
+                        dstX = sy
+                        dstY = sampledW - 1 - sx
+                    }
+                    180 -> {
+                        dstX = sampledW - 1 - sx
+                        dstY = sampledH - 1 - sy
+                    }
+                    else -> {
+                        dstX = sx
+                        dstY = sy
+                    }
+                }
+                pixels[dstY * dstW + dstX] = argb
+            }
+        }
+
+        return Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, dstW, 0, 0, dstW, dstH)
+        }
+    }
+}
 
 data class CompletedSlitCapture(
     val bitmap: Bitmap,
@@ -69,6 +151,9 @@ class SlitScanCameraEngine(private val context: Context) {
     private val _liveStripPreview = MutableStateFlow<Bitmap?>(null)
     val liveStripPreview: StateFlow<Bitmap?> = _liveStripPreview.asStateFlow()
 
+    private val _centerLineTriggers = MutableSharedFlow<CenterLineTriggerEvent>(extraBufferCapacity = 16)
+    val centerLineTriggers: SharedFlow<CenterLineTriggerEvent> = _centerLineTriggers.asSharedFlow()
+
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
 
@@ -83,7 +168,13 @@ class SlitScanCameraEngine(private val context: Context) {
     private var displayRotationDegrees = AtomicInteger(0)
 
     private val isRecording = AtomicBoolean(false)
+    private val isLineWatchArmed = AtomicBoolean(false)
+    private val autoLineDuringRecord = AtomicBoolean(true)
+    @Volatile private var lineSensitivity: Float = 0.65f
+    private val lineDetector = CenterLineObjectDetector()
+
     private val t0Nanos = AtomicLong(0L)
+    private val lineWatchT0Nanos = AtomicLong(0L)
     private var lastFrameNanos = 0L
     private var lastPreviewEmitMs = 0L
 
@@ -176,6 +267,36 @@ class SlitScanCameraEngine(private val context: Context) {
 
     fun setSlitWidthPx(widthPx: Int) {
         selectedSlitWidthPx.set(widthPx.coerceIn(1, 4))
+    }
+
+    fun setAutoLineDuringRecord(enabled: Boolean, sensitivity: Float) {
+        autoLineDuringRecord.set(enabled)
+        lineSensitivity = sensitivity.coerceIn(0.15f, 0.95f)
+    }
+
+    fun setLineWatchArmed(armed: Boolean, sensitivity: Float, startClockReset: Boolean = true) {
+        lineSensitivity = sensitivity.coerceIn(0.15f, 0.95f)
+        if (armed) {
+            lineDetector.reset()
+            if (startClockReset) {
+                lineWatchT0Nanos.set(currentClockNanos())
+            }
+            isLineWatchArmed.set(true)
+            _stats.value = _stats.value.copy(
+                isLineWatchArmed = true,
+                isLineCalibrating = true,
+                lineActivity = 0f,
+                isObjectOnLine = false
+            )
+        } else {
+            isLineWatchArmed.set(false)
+            _stats.value = _stats.value.copy(
+                isLineWatchArmed = false,
+                isLineCalibrating = false,
+                lineActivity = 0f,
+                isObjectOnLine = false
+            )
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -390,7 +511,7 @@ class SlitScanCameraEngine(private val context: Context) {
         val preview = Surface(surfaceTexture)
         previewSurface = preview
 
-        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 6)
         reader.setOnImageAvailableListener({ r -> processAvailableImage(r) }, cameraHandler)
         imageReader = reader
 
@@ -467,6 +588,7 @@ class SlitScanCameraEngine(private val context: Context) {
             capturedTimestampsMs.clear()
         }
         _liveStripPreview.value = null
+        lineDetector.reset()
         val startNs = if (t0ElapsedRealtimeNanos != null && timestampSourceRealtime) {
             t0ElapsedRealtimeNanos
         } else {
@@ -563,7 +685,38 @@ class SlitScanCameraEngine(private val context: Context) {
             } else 0.0
             lastFrameNanos = frameNs
 
-            if (!isRecording.get()) {
+            val recordingNow = isRecording.get()
+            val watchingLine = isLineWatchArmed.get()
+
+            if (!recordingNow) {
+                var lineState: CenterLineDetectionState? = null
+                if (watchingLine) {
+                    val elapsedWatchMs = (frameNs - lineWatchT0Nanos.get()).coerceAtLeast(0L) / 1_000_000.0
+                    val lumaSamples = extractCenterLineLuma(image)
+                    if (lumaSamples != null) {
+                        lineState = lineDetector.process(lumaSamples, elapsedWatchMs, lineSensitivity)
+                        if (lineState.justTriggered) {
+                            captureRawYuvSnapshot(image)?.let { raw ->
+                                _centerLineTriggers.tryEmit(
+                                    CenterLineTriggerEvent(
+                                        rawFrame = raw,
+                                        elapsedMs = elapsedWatchMs,
+                                        wallClockMillis = System.currentTimeMillis(),
+                                        columnIndex = 0
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    _stats.value = _stats.value.copy(
+                        elapsedMs = elapsedWatchMs,
+                        isLineWatchArmed = true,
+                        isLineCalibrating = lineState?.isCalibrating ?: false,
+                        lineActivity = lineState?.activityNormalized ?: 0f,
+                        isObjectOnLine = lineState?.isObjectOnLine ?: false
+                    )
+                }
+
                 if (instantFps > 1.0) {
                     val prev = _stats.value.measuredFps
                     val smoothed = if (prev <= 1.0) instantFps else prev * 0.85 + instantFps * 0.15
@@ -586,6 +739,26 @@ class SlitScanCameraEngine(private val context: Context) {
                 count = capturedColumns.size
             }
 
+            var lineState: CenterLineDetectionState? = null
+            if (autoLineDuringRecord.get() || watchingLine) {
+                val lumaSamples = extractCenterLineLuma(image)
+                if (lumaSamples != null) {
+                    lineState = lineDetector.process(lumaSamples, elapsedMs, lineSensitivity)
+                    if (lineState.justTriggered) {
+                        captureRawYuvSnapshot(image)?.let { raw ->
+                            _centerLineTriggers.tryEmit(
+                                CenterLineTriggerEvent(
+                                    rawFrame = raw,
+                                    elapsedMs = elapsedMs,
+                                    wallClockMillis = System.currentTimeMillis(),
+                                    columnIndex = (count - 1).coerceAtLeast(0)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
             val prevFps = _stats.value.measuredFps
             val smoothedFps = if (instantFps > 1.0) {
                 if (prevFps <= 1.0) instantFps else prevFps * 0.85 + instantFps * 0.15
@@ -594,7 +767,10 @@ class SlitScanCameraEngine(private val context: Context) {
             _stats.value = _stats.value.copy(
                 elapsedMs = elapsedMs,
                 columnCount = count,
-                measuredFps = smoothedFps
+                measuredFps = smoothedFps,
+                isLineCalibrating = lineState?.isCalibrating ?: false,
+                lineActivity = lineState?.activityNormalized ?: 0f,
+                isObjectOnLine = lineState?.isObjectOnLine ?: false
             )
 
             val nowMs = SystemClock.uptimeMillis()
@@ -698,15 +874,82 @@ class SlitScanCameraEngine(private val context: Context) {
         }
     }
 
+    private fun extractCenterLineLuma(image: Image): IntArray? {
+        if (image.format != ImageFormat.YUV_420_888 || image.planes.isEmpty()) return null
+        val w = image.width
+        val h = image.height
+        val yPlane = image.planes[0]
+        val yBuf = yPlane.buffer
+        val yRowStride = yPlane.rowStride
+        val yPixStride = yPlane.pixelStride
+        val sampleCount = 120
+        val out = IntArray(sampleCount)
+
+        val relRotation = (sensorOrientation - displayRotationDegrees.get() + 360) % 360
+        when (relRotation) {
+            90, 270 -> {
+                val fixedY = h / 2
+                val reverse = (relRotation == 270)
+                for (i in 0 until sampleCount) {
+                    val idx = if (reverse) (sampleCount - 1 - i) else i
+                    val x = (idx * w) / sampleCount
+                    val yOffset = fixedY * yRowStride + x * yPixStride
+                    out[i] = yBuf.get(yOffset).toInt() and 0xFF
+                }
+            }
+            else -> {
+                val fixedX = w / 2
+                val reverse = (relRotation == 180)
+                for (i in 0 until sampleCount) {
+                    val idx = if (reverse) (sampleCount - 1 - i) else i
+                    val y = (idx * h) / sampleCount
+                    val yOffset = y * yRowStride + fixedX * yPixStride
+                    out[i] = yBuf.get(yOffset).toInt() and 0xFF
+                }
+            }
+        }
+        return out
+    }
+
+    private fun captureRawYuvSnapshot(image: Image): RawYuvSnapshot? {
+        if (image.format != ImageFormat.YUV_420_888 || image.planes.size < 3) return null
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+
+        val yBuf = yPlane.buffer.duplicate().apply { rewind() }
+        val uBuf = uPlane.buffer.duplicate().apply { rewind() }
+        val vBuf = vPlane.buffer.duplicate().apply { rewind() }
+
+        val yBytes = ByteArray(yBuf.remaining()).also { yBuf.get(it) }
+        val uBytes = ByteArray(uBuf.remaining()).also { uBuf.get(it) }
+        val vBytes = ByteArray(vBuf.remaining()).also { vBuf.get(it) }
+
+        val relRotation = (sensorOrientation - displayRotationDegrees.get() + 360) % 360
+        return RawYuvSnapshot(
+            width = image.width,
+            height = image.height,
+            yBytes = yBytes,
+            uBytes = uBytes,
+            vBytes = vBytes,
+            yRowStride = yPlane.rowStride,
+            yPixStride = yPlane.pixelStride,
+            uvRowStride = uPlane.rowStride,
+            uvPixStride = uPlane.pixelStride,
+            relRotation = relRotation
+        )
+    }
+
     private inline fun yuvToArgb(y: Int, u: Int, v: Int): Int {
-        val r = (y + (1.370705f * v)).toInt().coerceIn(0, 255)
-        val g = (y - (0.337633f * u) - (0.698001f * v)).toInt().coerceIn(0, 255)
-        val b = (y + (1.732446f * u)).toInt().coerceIn(0, 255)
+        val r = (y + ((1404 * v) shr 10)).coerceIn(0, 255)
+        val g = (y - ((346 * u + 715 * v) shr 10)).coerceIn(0, 255)
+        val b = (y + ((1774 * u) shr 10)).coerceIn(0, 255)
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     fun release() {
         isRecording.set(false)
+        isLineWatchArmed.set(false)
         closeSessionOnly()
         closeCameraOnly()
         stopBackgroundThread()

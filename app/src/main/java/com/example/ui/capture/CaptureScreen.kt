@@ -2,6 +2,8 @@ package com.example.ui.capture
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.view.Surface
@@ -9,7 +11,6 @@ import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,18 +35,22 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
@@ -71,6 +76,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,16 +100,23 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.CrossingPhotoRecord
 import com.example.data.model.FpsTarget
 import com.example.data.model.TriggerMode
 import com.example.data.model.formatRaceTime
+import com.example.export.CrossingPhotoExporter
 import com.example.ui.theme.AmberTrigger
 import com.example.ui.theme.CarbonBlack
 import com.example.ui.theme.ElectricVolt
 import com.example.ui.theme.FinishCrimson
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TelemetryCyan
 import com.example.ui.theme.TrackSurface
 import com.example.ui.theme.TrackSurfaceHigh
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -131,6 +144,7 @@ fun CaptureScreen(
         )
     }
     var showEditTitleDialog by remember { mutableStateOf(false) }
+    var selectedCrossing by remember { mutableStateOf<CrossingPhotoRecord?>(null) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -290,8 +304,13 @@ fun CaptureScreen(
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF07090D))
                     .border(
-                        width = 1.dp,
-                        color = if (state.liveStats.isRecording) FinishCrimson else MaterialTheme.colorScheme.outlineVariant,
+                        width = if (state.liveStats.isObjectOnLine) 2.5.dp else 1.dp,
+                        color = when {
+                            state.liveStats.isObjectOnLine -> ElectricVolt
+                            state.liveStats.isRecording -> FinishCrimson
+                            state.liveStats.isLineWatchArmed -> TelemetryCyan
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        },
                         shape = RoundedCornerShape(18.dp)
                     )
             ) {
@@ -346,25 +365,26 @@ fun CaptureScreen(
 
                 // Vertical Crimson Slit Guide Overlay
                 val cdGuide = stringResource(R.string.cd_camera_preview)
+                val objectOnLine = state.liveStats.isObjectOnLine
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
                         .semantics { contentDescription = cdGuide }
                 ) {
                     val centerX = size.width / 2f
-                    // Subtle slit aperture band
+                    // Subtle slit aperture band (brightens on object touch)
                     drawLine(
-                        color = FinishCrimson.copy(alpha = 0.25f),
+                        color = if (objectOnLine) ElectricVolt.copy(alpha = 0.42f) else FinishCrimson.copy(alpha = 0.25f),
                         start = Offset(centerX, 0f),
                         end = Offset(centerX, size.height),
-                        strokeWidth = 14f
+                        strokeWidth = if (objectOnLine) 22f else 14f
                     )
                     // Razor finish-line laser hairline
                     drawLine(
-                        color = FinishCrimson,
+                        color = if (objectOnLine) ElectricVolt else FinishCrimson,
                         start = Offset(centerX, 0f),
                         end = Offset(centerX, size.height),
-                        strokeWidth = 3f
+                        strokeWidth = if (objectOnLine) 4.5f else 3f
                     )
                     // Top & Bottom calibration ticks
                     drawLine(
@@ -397,7 +417,9 @@ fun CaptureScreen(
                             .clip(CircleShape)
                             .background(
                                 when {
+                                    state.liveStats.isObjectOnLine -> ElectricVolt
                                     state.liveStats.isRecording -> FinishCrimson
+                                    state.liveStats.isLineWatchArmed -> TelemetryCyan
                                     state.isAudioArmed -> AmberTrigger
                                     else -> ElectricVolt
                                 }
@@ -405,15 +427,20 @@ fun CaptureScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (state.liveStats.isRecording) {
-                            formatRaceTime(state.liveStats.elapsedMs)
-                        } else if (state.isAudioArmed) {
-                            "ARMED • GUN"
-                        } else {
-                            "READY"
+                        text = when {
+                            state.liveStats.isRecording -> formatRaceTime(state.liveStats.elapsedMs)
+                            state.liveStats.isLineWatchArmed && state.liveStats.isLineCalibrating -> "CALIBRATING..."
+                            state.liveStats.isLineWatchArmed -> "WATCH • ${formatRaceTime(state.liveStats.elapsedMs)}"
+                            state.isAudioArmed -> "ARMED • GUN"
+                            else -> "READY"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (state.liveStats.isRecording) FinishCrimson else MaterialTheme.colorScheme.onBackground
+                        color = when {
+                            state.liveStats.isObjectOnLine -> ElectricVolt
+                            state.liveStats.isRecording -> FinishCrimson
+                            state.liveStats.isLineWatchArmed -> TelemetryCyan
+                            else -> MaterialTheme.colorScheme.onBackground
+                        }
                     )
                     Spacer(Modifier.width(10.dp))
                     val fpsMeasured = state.liveStats.measuredFps
@@ -476,48 +503,62 @@ fun CaptureScreen(
                     }
                 }
 
-                // Live Rolling Slit-Scan Strip Preview Ribbon
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = state.liveStats.isRecording && liveStripBitmap != null,
+                // Bottom Overlay: Captured Crossing Photos & Live Slit-Scan Strip
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(10.dp)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    liveStripBitmap?.let { bmp ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CarbonBlack.copy(alpha = 0.88f))
-                                .border(1.dp, FinishCrimson.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                                .padding(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "LIVE SLIT-SCAN STRIP",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ElectricVolt
-                                )
-                                Text(
-                                    text = "${state.liveStats.columnCount} cols",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = stringResource(R.string.cd_slit_strip),
-                                contentScale = ContentScale.FillBounds,
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = state.capturedCrossings.isNotEmpty()
+                    ) {
+                        CrossingSnapshotsRibbon(
+                            crossings = state.capturedCrossings,
+                            onSelectCrossing = { selectedCrossing = it },
+                            onClear = { viewModel.clearCrossings() }
+                        )
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = state.liveStats.isRecording && liveStripBitmap != null
+                    ) {
+                        liveStripBitmap?.let { bmp ->
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(72.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                            )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CarbonBlack.copy(alpha = 0.88f))
+                                    .border(1.dp, FinishCrimson.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                    .padding(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "LIVE SLIT-SCAN STRIP",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ElectricVolt
+                                    )
+                                    Text(
+                                        text = "${state.liveStats.columnCount} cols",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = stringResource(R.string.cd_slit_strip),
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(72.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                )
+                            }
                         }
                     }
                 }
@@ -603,6 +644,38 @@ fun CaptureScreen(
                             )
                         }
                     }
+
+                    val autoPhotoOn = state.preferences.autoLinePhotoOnRecord
+                    Surface(
+                        onClick = { viewModel.toggleAutoLinePhotoOnRecord() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (autoPhotoOn) TelemetryCyan.copy(alpha = 0.16f) else TrackSurface,
+                        modifier = Modifier
+                            .border(
+                                width = if (autoPhotoOn) 1.dp else 0.dp,
+                                color = if (autoPhotoOn) TelemetryCyan else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .testTag("auto_line_photo_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoCamera,
+                                contentDescription = null,
+                                tint = if (autoPhotoOn) TelemetryCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (autoPhotoOn) "AUTO PHOTO ON" else "AUTO PHOTO OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (autoPhotoOn) TelemetryCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 // Row 2: Trigger Mode Selector
@@ -616,6 +689,7 @@ fun CaptureScreen(
                         val selected = state.preferences.triggerMode == mode
                         val icon = when (mode) {
                             TriggerMode.MANUAL -> Icons.Default.TouchApp
+                            TriggerMode.LINE_WATCH -> Icons.Default.CenterFocusStrong
                             TriggerMode.COUNTDOWN -> Icons.Default.Timer
                             TriggerMode.AUDIO_GUN -> Icons.Default.Mic
                             TriggerMode.REMOTE_SYNC -> Icons.Default.Sync
@@ -655,8 +729,84 @@ fun CaptureScreen(
                     }
                 }
 
-                // Contextual Trigger Controls (Delay / Audio Gun / Sync)
+                // Contextual Trigger Controls (Auto Line / Delay / Audio Gun / Sync)
                 when (state.preferences.triggerMode) {
+                    TriggerMode.LINE_WATCH -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(TrackSurface)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.CenterFocusStrong,
+                                        contentDescription = null,
+                                        tint = TelemetryCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "LINE SENSITIVITY %.0f%%",
+                                            state.preferences.lineSensitivity * 100f
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        !state.liveStats.isLineWatchArmed -> "IDLE"
+                                        state.liveStats.isLineCalibrating -> "CALIBRATING"
+                                        state.liveStats.isObjectOnLine -> "CROSSED!"
+                                        else -> "WATCHING"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        state.liveStats.isObjectOnLine -> ElectricVolt
+                                        state.liveStats.isLineWatchArmed -> TelemetryCyan
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(CarbonBlack)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(state.liveStats.lineActivity.coerceIn(0f, 1f))
+                                        .background(
+                                            if (state.liveStats.isObjectOnLine) ElectricVolt else TelemetryCyan
+                                        )
+                                )
+                            }
+                            Slider(
+                                value = state.preferences.lineSensitivity,
+                                onValueChange = { viewModel.setLineSensitivity(it) },
+                                valueRange = 0.20f..0.95f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = TelemetryCyan,
+                                    activeTrackColor = TelemetryCyan
+                                ),
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+                    }
+
                     TriggerMode.COUNTDOWN -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -826,14 +976,17 @@ fun CaptureScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    if (state.liveStats.isRecording) {
+                    if (state.liveStats.isRecording || state.liveStats.isLineWatchArmed) {
                         FilledTonalButton(
                             onClick = { viewModel.markT0Manual() },
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                             modifier = Modifier.testTag("mark_t0_button")
                         ) {
-                            Text("MARK T0", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = if (state.liveStats.isLineWatchArmed && !state.liveStats.isRecording) "ZERO" else "MARK T0",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                     } else {
                         Spacer(Modifier.width(96.dp))
@@ -842,15 +995,19 @@ fun CaptureScreen(
                     // Main Shutter / Arm / Stop Button
                     val buttonBg = when {
                         state.liveStats.isRecording -> FinishCrimson
+                        state.liveStats.isLineWatchArmed -> FinishCrimson
                         state.countdownRemainingSec != null -> AmberTrigger
                         state.isAudioArmed -> AmberTrigger
+                        state.preferences.triggerMode == TriggerMode.LINE_WATCH -> TelemetryCyan
                         else -> ElectricVolt
                     }
-                    val buttonFg = if (state.liveStats.isRecording) Color.White else CarbonBlack
+                    val buttonFg = if (state.liveStats.isRecording || state.liveStats.isLineWatchArmed) Color.White else CarbonBlack
                     val buttonText = when {
                         state.isSaving -> "SAVING..."
                         state.liveStats.isRecording -> "STOP & INSPECT"
+                        state.liveStats.isLineWatchArmed -> "STOP WATCH"
                         state.countdownRemainingSec != null -> "CANCEL"
+                        state.preferences.triggerMode == TriggerMode.LINE_WATCH -> "WATCH LINE"
                         state.preferences.triggerMode == TriggerMode.AUDIO_GUN && !state.isAudioArmed -> "ARM GUN"
                         state.preferences.triggerMode == TriggerMode.AUDIO_GUN && state.isAudioArmed -> "DISARM"
                         state.preferences.triggerMode == TriggerMode.COUNTDOWN -> "START ${state.preferences.countdownDelaySec}s"
@@ -878,7 +1035,11 @@ fun CaptureScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = if (state.liveStats.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                                imageVector = if (state.liveStats.isRecording || state.liveStats.isLineWatchArmed) {
+                                    Icons.Default.Stop
+                                } else {
+                                    Icons.Default.FiberManualRecord
+                                },
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -926,6 +1087,207 @@ fun CaptureScreen(
             }
         )
     }
+
+    selectedCrossing?.let { crossing ->
+        CrossingPhotoPreviewDialog(
+            crossing = crossing,
+            onDismiss = { selectedCrossing = null },
+            onShare = {
+                CrossingPhotoExporter.buildShareIntent(
+                    context = context,
+                    filePath = crossing.photoFilePath,
+                    title = "${state.eventTitleDraft} • ${crossing.label} (${formatRaceTime(crossing.timeMs)})"
+                )?.let { intent ->
+                    context.startActivity(android.content.Intent.createChooser(intent, "Share Crossing Photo").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CrossingSnapshotsRibbon(
+    crossings: List<CrossingPhotoRecord>,
+    onSelectCrossing: (CrossingPhotoRecord) -> Unit,
+    onClear: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CarbonBlack.copy(alpha = 0.88f))
+            .border(1.dp, TelemetryCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .padding(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "LINE CROSSING PHOTOS (${crossings.size})",
+                style = MaterialTheme.typography.labelSmall,
+                color = TelemetryCyan
+            )
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clickable(onClick = onClear)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(crossings.reversed(), key = { "${it.index}_${it.wallClockMillis}" }) { item ->
+                val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.photoFilePath) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                            BitmapFactory.decodeFile(item.photoFilePath, opts)
+                        }.getOrNull()
+                    }
+                }
+                Surface(
+                    onClick = { onSelectCrossing(item) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = TrackSurfaceHigh,
+                    modifier = Modifier
+                        .width(124.dp)
+                        .border(1.dp, ElectricVolt.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                ) {
+                    Column(modifier = Modifier.padding(5.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(CarbonBlack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bmp = thumbBitmap
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = stringResource(R.string.cd_crossing_photo),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.PhotoCamera,
+                                    contentDescription = null,
+                                    tint = TelemetryCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = item.label.ifBlank { "#${item.index}" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricVolt,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatRaceTime(item.timeMs),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CrossingPhotoPreviewDialog(
+    crossing: CrossingPhotoRecord,
+    onDismiss: () -> Unit,
+    onShare: () -> Unit
+) {
+    val fullBitmap by produceState<Bitmap?>(initialValue = null, crossing.photoFilePath) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(crossing.photoFilePath) }.getOrNull()
+        }
+    }
+    val wallClockFormatted = remember(crossing.wallClockMillis) {
+        SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(crossing.wallClockMillis))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = TrackSurface,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = crossing.label.ifBlank { "Crossing #${crossing.index}" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ElectricVolt
+                    )
+                    Text(
+                        text = "${formatRaceTime(crossing.timeMs)}  •  $wallClockFormatted",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                        color = TelemetryCyan
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close photo preview"
+                    )
+                }
+            }
+        },
+        text = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(280.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CarbonBlack),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = fullBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = stringResource(R.string.cd_crossing_photo),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CircularProgressIndicator(color = TelemetryCyan)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onShare,
+                colors = ButtonDefaults.buttonColors(containerColor = TelemetryCyan, contentColor = CarbonBlack)
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share Photo")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
 }
 
 @Composable

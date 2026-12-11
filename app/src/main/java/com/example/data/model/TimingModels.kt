@@ -15,6 +15,7 @@ enum class FpsTarget(
 
 enum class TriggerMode(val label: String, val shortLabel: String) {
     MANUAL("Manual Start", "MANUAL"),
+    LINE_WATCH("Auto Line Photo", "AUTO LINE"),
     COUNTDOWN("Delay Timer", "DELAY"),
     AUDIO_GUN("Audio Gun / Clap", "AUDIO GUN"),
     REMOTE_SYNC("Multi-Device Sync", "SYNC")
@@ -30,6 +31,12 @@ enum class SyncTransport(val label: String) {
     BLUETOOTH_RFCOMM("Bluetooth")
 }
 
+enum class StarterSoundType(val label: String, val shortLabel: String) {
+    PISTOL_CRACK("Starter Pistol", "Pistol"),
+    ELECTRONIC_HORN("Track Horn", "Horn"),
+    WHISTLE("Race Whistle", "Whistle")
+}
+
 data class CameraCapabilityInfo(
     val cameraId: String = "0",
     val sensorOrientation: Int = 90,
@@ -43,9 +50,20 @@ data class CameraCapabilityInfo(
 )
 
 @Serializable
+data class CrossingPhotoRecord(
+    val index: Int,
+    val timeMs: Double,
+    val wallClockMillis: Long,
+    val columnIndex: Int,
+    val photoFilePath: String,
+    val label: String = ""
+)
+
+@Serializable
 data class CaptureTimingMetadata(
     val columnTimesMs: List<Double> = emptyList(),
-    val slitWidthPx: Int = 1
+    val slitWidthPx: Int = 1,
+    val crossingSnapshots: List<CrossingPhotoRecord> = emptyList()
 )
 
 fun formatRaceTime(ms: Double): String {
