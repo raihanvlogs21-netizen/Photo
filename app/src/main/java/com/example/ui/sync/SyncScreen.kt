@@ -66,6 +66,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -618,7 +619,8 @@ fun SyncScreen(
                                         label = {
                                             Text(
                                                 text = sound.shortLabel,
-                                                style = MaterialTheme.typography.labelMedium
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
                                             )
                                         },
                                         colors = FilterChipDefaults.filterChipColors(
@@ -634,6 +636,9 @@ fun SyncScreen(
                             }
 
                             // Speaker volume + Test Sound button
+                            var sliderVolume by remember(state.starterSpeakerVolume) {
+                                mutableFloatStateOf(state.starterSpeakerVolume)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -641,13 +646,14 @@ fun SyncScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Speaker Level ${(state.starterSpeakerVolume * 100).toInt()}%",
+                                        text = "Speaker Level ${(sliderVolume * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Slider(
-                                        value = state.starterSpeakerVolume,
-                                        onValueChange = { viewModel.setStarterSpeakerVolume(it) },
+                                        value = sliderVolume,
+                                        onValueChange = { sliderVolume = it },
+                                        onValueChangeFinished = { viewModel.setStarterSpeakerVolume(sliderVolume) },
                                         valueRange = 0.1f..1.0f,
                                         enabled = state.starterSpeakerEnabled,
                                         colors = SliderDefaults.colors(
@@ -658,7 +664,10 @@ fun SyncScreen(
                                     )
                                 }
                                 FilledTonalButton(
-                                    onClick = { viewModel.testStarterSpeaker() },
+                                    onClick = {
+                                        viewModel.setStarterSpeakerVolume(sliderVolume)
+                                        viewModel.testStarterSpeaker()
+                                    },
                                     enabled = state.starterSpeakerEnabled,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()

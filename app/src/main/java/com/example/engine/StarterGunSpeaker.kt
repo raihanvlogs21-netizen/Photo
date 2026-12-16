@@ -213,15 +213,18 @@ class StarterGunSpeaker {
         val clampedVol = volume.coerceIn(0.05f, 1.0f)
         return runCatching {
             synchronized(lock) {
-                val track = getOrCreateTrack(key, pcmProvider)
+                var track = getOrCreateTrack(key, pcmProvider)
 
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.pause()
-                    track.flush()
-                } else if (track.playState == AudioTrack.PLAYSTATE_PAUSED) {
-                    track.flush()
+                if (track.playState != AudioTrack.PLAYSTATE_STOPPED) {
+                    runCatching { track.stop() }
                 }
-                track.reloadStaticData()
+                val reloadRes = track.reloadStaticData()
+                val headRes = track.setPlaybackHeadPosition(0)
+                if (reloadRes != AudioTrack.SUCCESS || headRes != AudioTrack.SUCCESS) {
+                    runCatching { track.release() }
+                    tracks.remove(key)
+                    track = getOrCreateTrack(key, pcmProvider)
+                }
                 track.setVolume(clampedVol)
                 track.play()
                 true

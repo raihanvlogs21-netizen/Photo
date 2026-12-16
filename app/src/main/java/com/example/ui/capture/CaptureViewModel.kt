@@ -158,22 +158,24 @@ class CaptureViewModel(
                 }
                 val eventTitle = eventTitleDraft.value.ifBlank { "Photo Finish" }
                 viewModelScope.launch(Dispatchers.Default) {
-                    val bitmap = event.rawFrame.toBitmap()
-                    val record = captureRepository.saveCrossingPhoto(
-                        rawFrame = bitmap,
-                        crossingIndex = nextIndex,
-                        elapsedMs = event.elapsedMs,
-                        wallClockMillis = event.wallClockMillis,
-                        columnIndex = event.columnIndex,
-                        eventName = eventTitle,
-                        fps = fps
-                    )
-                    capturedCrossings.update { current ->
-                        (current + record).sortedBy { it.index }
-                    }
-                    statusBanner.value = "Line crossed! Photo #$nextIndex • ${formatRaceTime(event.elapsedMs)}"
-                    launch(Dispatchers.IO) {
-                        captureRepository.copyCrossingToGallery(record.photoFilePath)
+                    runCatching {
+                        val bitmap = event.rawFrame.toBitmap()
+                        val record = captureRepository.saveCrossingPhoto(
+                            rawFrame = bitmap,
+                            crossingIndex = nextIndex,
+                            elapsedMs = event.elapsedMs,
+                            wallClockMillis = event.wallClockMillis,
+                            columnIndex = event.columnIndex,
+                            eventName = eventTitle,
+                            fps = fps
+                        )
+                        capturedCrossings.update { current ->
+                            (current + record).sortedBy { it.index }
+                        }
+                        statusBanner.value = "Line crossed! Photo #$nextIndex • ${formatRaceTime(event.elapsedMs)}"
+                        launch(Dispatchers.IO) {
+                            captureRepository.copyCrossingToGallery(record.photoFilePath)
+                        }
                     }
                 }
             }
