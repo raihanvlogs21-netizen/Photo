@@ -1,0 +1,7 @@
+# SplitLine is a native Android app (Kotlin + Gradle). The APK is built by the
+# GitHub Actions workflow in .github/workflows/build-apk.yml, not by Netlify.
+# Netlify only serves the static files in public/, so no build step or Node
+# version is needed.
+[build]
+  publish = "public"
+  command = ""
