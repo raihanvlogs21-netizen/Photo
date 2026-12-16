@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SplitLine: photo finish timing camera</title>
+  <meta name="description" content="High-speed slit-scan photo finish timing camera for Android.">
+  <style>
+    :root { --bg:#0b0b0d; --fg:#f2f2f2; --muted:#9a9aa2; --accent:#03dac5; --line:#ff3b3b; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width:1100px; margin:0 auto; padding:56px 24px 72px; }
+    header { position:relative; padding-left:20px; border-left:3px solid var(--line); }
+    .tag { font:600 12px/1 ui-monospace, "JetBrains Mono", monospace; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); }
+    h1 { font-size:clamp(40px, 8vw, 76px); line-height:1; margin:12px 0 16px; letter-spacing:-.02em; }
+    p.lead { color:var(--muted); max-width:640px; font-size:18px; margin:0; }
+    ul.features { list-style:none; padding:0; margin:40px 0; display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); }
+    ul.features li { border:1px solid #222228; border-radius:10px; padding:14px 16px; color:#d6d6dc; }
+    .shots { display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); }
+    .shots img { width:100%; height:auto; border-radius:14px; border:1px solid #222228; display:block; }
+    a { color:var(--accent); }
+    footer { margin-top:48px; color:var(--muted); font-size:14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="tag">Android · Photo finish timing</div>
+      <h1>SplitLine</h1>
+      <p class="lead">A high-speed slit-scan photo finish timing camera for Android, with a hairline scrubber, lane tagging for each athlete, starting-gun audio trigger, multi-device sync and verification strip export.</p>
+    </header>
+
+    <ul class="features">
+      <li>Slit-scan capture at the finish line</li>
+      <li>Hairline scrubber with frame stepping</li>
+      <li>Tag multiple athletes by lane</li>
+      <li>Starts from the starting-gun sound</li>
+      <li>Wi-Fi and Bluetooth sync between devices</li>
+      <li>Export verification strips</li>
+    </ul>
+
+    <section class="shots" aria-label="App screenshots">
+      <img src="/assets/aistudio/Screenshot_20261210_073439_Chrome_f45b5de9.jpg" width="1080" height="2208" loading="lazy" alt="SplitLine screenshot 1">
+      <img src="/assets/aistudio/Screenshot_20261210_080534_Chrome_675ef27a.jpg" width="1080" height="2208" loading="lazy" alt="SplitLine screenshot 2">
+      <img src="/assets/aistudio/Screenshot_20261210_080602_Chrome_c8df23ea.jpg" width="1080" height="2208" loading="lazy" alt="SplitLine screenshot 3">
+      <img src="/assets/aistudio/Screenshot_20261210_080812_Chrome_397fa8fc.jpg" width="1080" height="2208" loading="lazy" alt="SplitLine screenshot 4">
+    </section>
+
+    <footer>Debug APKs are published on the <a href="https://github.com/raihanvlogs21-netizen/Photo/releases">GitHub releases page</a>.</footer>
+  </main>
+</body>
+</html>
